@@ -1,0 +1,341 @@
+// ==========================================================
+// Bioskop Ticket Booking App
+// ==========================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+}
+
+// ==========================================================
+// ENUMS
+// ==========================================================
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum MovieStatus {
+  NOW_SHOWING
+  COMING_SOON
+}
+
+enum SeatType {
+  REGULAR
+  VIP
+  COUPLE
+}
+
+enum SeatStatus {
+  AVAILABLE
+  LOCKED
+  BOOKED
+}
+
+enum BookingStatus {
+  PENDING     // Menunggu pembayaran
+  CONFIRMED   // Pembayaran sukses
+  CANCELLED   // Dibatalkan user
+  EXPIRED     // Auto-cancel (UC-19)
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  EXPIRED
+}
+
+enum PaymentMethod {
+  QRIS
+  VIRTUAL_ACCOUNT
+  E_WALLET
+  CREDIT_CARD
+}
+
+enum OtpType {
+  EMAIL_VERIFICATION // UC-2
+  PASSWORD_RESET     // UC-4
+}
+
+// ==========================================================
+// MODUL 1: AUTENTIKASI & USER MANAGEMENT
+// UC-1 Registrasi | UC-2 Verifikasi Email | UC-3 Login
+// UC-4 Reset Password | UC-5 Kelola Profil
+// ==========================================================
+
+model User {
+  id            String   @id @default(uuid())
+  name          String
+  email         String   @unique
+  password      String   // hashed (bcrypt/argon2)
+  phone         String?
+  avatarUrl     String?
+  role          Role     @default(USER)
+  isVerified    Boolean  @default(false) // UC-2: status verifikasi email
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  otps          OtpVerification[]
+  bookings      Booking[]
+  lockedSeats   ShowtimeSeat[]    // kursi yang sedang di-lock user ini (UC-15)
+
+  @@map("users")
+}
+
+// UC-2 (Verifikasi Email/OTP) & UC-4 (Reset Password) pakai model yang sama,
+// dibedakan lewat field `type` biar gak duplikasi struktur tabel
+model OtpVerification {
+  id        String   @id @default(uuid())
+  userId    String
+  code      String   // OTP 6 digit ATAU token reset password
+  type      OtpType
+  expiresAt DateTime
+  isUsed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("otp_verifications")
+}
+
+// ==========================================================
+// MODUL 2: KATALOG FILM
+// UC-6 Daftar Film | UC-7 Detail Film | UC-8 Cari & Filter
+// UC-9 Kelola Data Film (CRUD Admin)
+// ==========================================================
+
+model Genre {
+  id     String  @id @default(uuid())
+  name   String  @unique
+  movies MovieGenre[]
+
+  @@map("genres")
+}
+
+model Movie {
+  id           String      @id @default(uuid())
+  title        String
+  synopsis     String
+  durationMin  Int         // durasi dalam menit
+  releaseDate  DateTime
+  status       MovieStatus @default(COMING_SOON) // UC-6: filter now showing/coming soon
+  posterUrl    String?
+  trailerUrl   String?
+  rating       String?     // contoh: "13+", "17+", "SU"
+  director     String?
+  cast         String?     // comma-separated atau bisa dinormalisasi ke tabel terpisah
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  genres       MovieGenre[]
+  showtimes    Showtime[]
+
+  @@index([status])
+  @@index([title])       // bantu UC-8: search & filter
+  @@map("movies")
+}
+
+// Many-to-many Movie <-> Genre
+model MovieGenre {
+  movieId String
+  genreId String
+
+  movie   Movie @relation(fields: [movieId], references: [id], onDelete: Cascade)
+  genre   Genre @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([movieId, genreId])
+  @@map("movie_genres")
+}
+
+// ==========================================================
+// MODUL 3: BIOSKOP & JADWAL TAYANG
+// UC-10 Daftar Bioskop per Kota | UC-11 Jadwal Tayang
+// UC-12 Kelola Studio & Layout Kursi | UC-13 Kelola Jadwal (cegah bentrok)
+// ==========================================================
+
+model City {
+  id      String   @id @default(uuid())
+  name    String   @unique
+  cinemas Cinema[]
+
+  @@map("cities")
+}
+
+model Cinema {
+  id        String   @id @default(uuid())
+  name      String
+  address   String
+  cityId    String
+  createdAt DateTime @default(now())
+
+  city      City     @relation(fields: [cityId], references: [id])
+  studios   Studio[]
+
+  @@index([cityId]) // UC-10: query bioskop per kota
+  @@map("cinemas")
+}
+
+model Studio {
+  id        String     @id @default(uuid())
+  cinemaId  String
+  name      String     // contoh: "Studio 1", "IMAX"
+  rows      Int        // jumlah baris kursi
+  columns   Int        // jumlah kolom kursi
+  createdAt DateTime   @default(now())
+
+  cinema    Cinema     @relation(fields: [cinemaId], references: [id], onDelete: Cascade)
+  seats     Seat[]     // UC-12: layout kursi fisik studio
+  showtimes Showtime[]
+
+  @@map("studios")
+}
+
+// Layout kursi fisik per studio (statis, dibuat sekali oleh admin - UC-12)
+model Seat {
+  id        String   @id @default(uuid())
+  studioId  String
+  row       String   // contoh: "A", "B", "C"
+  column    Int      // contoh: 1, 2, 3
+  type      SeatType @default(REGULAR)
+
+  studio    Studio   @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  showtimeSeats ShowtimeSeat[]
+
+  @@unique([studioId, row, column]) // gak boleh ada kursi duplikat di studio yang sama
+  @@map("seats")
+}
+
+// Jadwal tayang: 1 film di 1 studio pada waktu tertentu
+model Showtime {
+  id        String   @id @default(uuid())
+  movieId   String
+  studioId  String
+  startTime DateTime
+  endTime   DateTime
+  price     Decimal  @db.Decimal(10, 2)
+  createdAt DateTime @default(now())
+
+  movie     Movie    @relation(fields: [movieId], references: [id])
+  studio    Studio   @relation(fields: [studioId], references: [id])
+  showtimeSeats ShowtimeSeat[] // status kursi real-time per jadwal (UC-14)
+  bookings  Booking[]
+
+  // Catatan UC-13 (cegah bentrok jadwal):
+  // Unique constraint di level DB tidak bisa cek overlap waktu secara langsung,
+  // jadi validasi overlap (startTime/endTime) dilakukan di application layer
+  // sebelum insert. Index di bawah ini mempercepat query pengecekan bentrok.
+  @@index([studioId, startTime, endTime])
+  @@map("showtimes")
+}
+
+// Status kursi PER JADWAL TAYANG (bukan per studio) - ini yang dipakai
+// untuk seat map real-time (UC-14) dan locking sementara (UC-15)
+model ShowtimeSeat {
+  id             String     @id @default(uuid())
+  showtimeId     String
+  seatId         String
+  status         SeatStatus @default(AVAILABLE)
+
+  // UC-15: Lock Kursi Sementara
+  lockedByUserId String?
+  lockExpiresAt  DateTime?  // dipakai sebagai referensi; TTL asli di-manage Redis
+
+  showtime       Showtime   @relation(fields: [showtimeId], references: [id], onDelete: Cascade)
+  seat           Seat       @relation(fields: [seatId], references: [id])
+  lockedBy       User?      @relation(fields: [lockedByUserId], references: [id])
+  bookingSeat    BookingSeat?
+
+  // Constraint kunci: 1 kursi cuma bisa 1 baris status per jadwal tayang
+  // -> pengaman terakhir dari race condition (hard guarantee di DB level)
+  @@unique([showtimeId, seatId])
+  @@index([showtimeId, status]) // percepat query seat map (UC-14)
+  @@map("showtime_seats")
+}
+
+// ==========================================================
+// MODUL 4: PEMESANAN TIKET
+// UC-14 Pilih Kursi | UC-15 Lock Kursi | UC-16 Konfirmasi Ringkasan
+// ==========================================================
+
+model Booking {
+  id            String        @id @default(uuid())
+  bookingCode   String        @unique // kode booking untuk ditampilkan ke user
+  userId        String
+  showtimeId    String
+  totalPrice    Decimal       @db.Decimal(10, 2)
+  status        BookingStatus @default(PENDING)
+  expiresAt     DateTime      // batas waktu bayar -> dipakai UC-19 auto-cancel
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  user          User          @relation(fields: [userId], references: [id])
+  showtime      Showtime      @relation(fields: [showtimeId], references: [id])
+  bookingSeats  BookingSeat[] // detail kursi yang dipesan (UC-16)
+  payment       Payment?      // UC-17/UC-18
+  ticket        Ticket?       // UC-21/UC-22
+
+  @@index([userId, status]) // percepat UC-20: riwayat transaksi
+  @@index([status, expiresAt]) // percepat UC-19: cron cari transaksi expired
+  @@map("bookings")
+}
+
+// Detail kursi yang ter-attach ke satu booking (ringkasan pesanan - UC-16)
+model BookingSeat {
+  id             String       @id @default(uuid())
+  bookingId      String
+  showtimeSeatId String       @unique // 1 showtime-seat cuma bisa dipakai 1 booking
+  price          Decimal      @db.Decimal(10, 2)
+
+  booking        Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  showtimeSeat   ShowtimeSeat @relation(fields: [showtimeSeatId], references: [id])
+
+  @@map("booking_seats")
+}
+
+// ==========================================================
+// MODUL 5: PEMBAYARAN
+// UC-17 Bayar (Midtrans) | UC-18 Callback Status | UC-19 Auto-Cancel
+// UC-20 Riwayat Transaksi
+// ==========================================================
+
+model Payment {
+  id                    String        @id @default(uuid())
+  bookingId             String        @unique
+  midtransOrderId       String        @unique
+  midtransTransactionId String?
+  method                PaymentMethod?
+  status                PaymentStatus @default(PENDING)
+  amount                Decimal       @db.Decimal(10, 2)
+  paidAt                DateTime?
+  rawCallbackPayload    Json?         // simpan payload mentah dari webhook Midtrans (UC-18)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  booking               Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("payments")
+}
+
+// ==========================================================
+// MODUL 6: E-TICKET
+// UC-21 Generate E-Ticket (QR) | UC-22 Unduh E-Ticket (PDF)
+// ==========================================================
+
+model Ticket {
+  id         String   @id @default(uuid())
+  bookingId  String   @unique
+  qrCodeData String   // string/payload yang di-encode jadi QR (biasanya bookingCode + signature)
+  pdfUrl     String?  // lokasi file PDF hasil generate PDFKit (UC-22)
+  issuedAt   DateTime @default(now())
+
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@map("tickets")
+}

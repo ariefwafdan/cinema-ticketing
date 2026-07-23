@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+**/node_modules/
+
+# env files
+.env
+.env.local
+**/.env
+**/.env.local
+
+# build output
+dist/
+.next/
+**/dist/
+**/.next/
+
+# prisma
+/backend/generated/prisma
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*

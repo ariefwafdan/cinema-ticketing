@@ -1,6 +1,5 @@
 // ==========================================================
 // Bioskop Ticket Booking App
-// ==========================================================
 
 generator client {
   provider = "prisma-client-js"
@@ -57,11 +56,6 @@ enum PaymentMethod {
   CREDIT_CARD
 }
 
-enum OtpType {
-  EMAIL_VERIFICATION // UC-2
-  PASSWORD_RESET     // UC-4
-}
-
 // ==========================================================
 // MODUL 1: AUTENTIKASI & USER MANAGEMENT
 // UC-1 Registrasi | UC-2 Verifikasi Email | UC-3 Login
@@ -72,37 +66,19 @@ model User {
   id            String   @id @default(uuid())
   name          String
   email         String   @unique
-  password      String   // hashed (bcrypt/argon2)
-  phone         String?
+  password      String   
   avatarUrl     String?
   role          Role     @default(USER)
-  isVerified    Boolean  @default(false) // UC-2: status verifikasi email
+  isVerified    Boolean  @default(false) 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  otps          OtpVerification[]
   bookings      Booking[]
   lockedSeats   ShowtimeSeat[]    // kursi yang sedang di-lock user ini (UC-15)
 
   @@map("users")
 }
 
-// UC-2 (Verifikasi Email/OTP) & UC-4 (Reset Password) pakai model yang sama,
-// dibedakan lewat field `type` biar gak duplikasi struktur tabel
-model OtpVerification {
-  id        String   @id @default(uuid())
-  userId    String
-  code      String   // OTP 6 digit ATAU token reset password
-  type      OtpType
-  expiresAt DateTime
-  isUsed    Boolean  @default(false)
-  createdAt DateTime @default(now())
-
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, type])
-  @@map("otp_verifications")
-}
 
 // ==========================================================
 // MODUL 2: KATALOG FILM

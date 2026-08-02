@@ -31,14 +31,14 @@ async function createShowtime(req, res) {
       where: {
         studioId,
         AND: [
-          { startTime: { lt: end } },   // showtime lain harus MULAI sebelum jadwal baru ini SELESAI (operator apa?)
-          { endTime: { gt: start } },   // showtime lain harus SELESAI setelah jadwal baru ini MULAI (operator apa?)
+          { startTime: { lt: end } },   // showtime lain harus MULAI sebelum jadwal baru ini SELESAI 
+          { endTime: { gt: start } },   // showtime lain harus SELESAI setelah jadwal baru ini MULAI 
         ],
       },
     });
 
     if (conflict) {
-      return res.status(409).json({    // status code buat conflict?
+      return res.status(409).json({    
         message: "Jadwal bentrok dengan showtime lain di studio ini",
       });
     }
